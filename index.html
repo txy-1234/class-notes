@@ -142,6 +142,12 @@ body.focus #bodyEditor{min-height:68vh}
  body.workspace:has(#reviewBox[open]) .g{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:680px){#formatBar{max-height:36dvh;overflow:auto}#formatBar label{font-size:13px}#formatBar button,#formatBar .btn{padding:5px 7px}#formatBar select{padding:4px}.grouphead{gap:5px}.grouphead h2{font-size:16px}}
+#tagBox{width:min(460px,95vw);padding:16px;max-height:90dvh}
+#tagRows>div{display:grid;grid-template-columns:minmax(0,1fr) 52px 86px;align-items:center}
+#tagRows input,#tagRows select{min-width:0;width:100%;height:42px;font-size:16px;margin:0}
+#tagRows input[readonly]{border-color:transparent;font-weight:600}
+#tagRows .mu{font-size:13px}
+#tagPreview{background:white;color:black;line-height:1.6;padding:10px;border-radius:8px;font-size:16px;overflow-wrap:anywhere}
 </style></head><body><div id="app"></div><div id="toast" role="status"></div><dialog id="groupDialog"><form method="dialog"><h2 id="dialogTitle"></h2><label>分组名称<input id="groupName" required maxlength="80" autocomplete="off"></label><div class="actions"><button type="button" id="cancelGroup">取消</button><button class="p">确定</button></div></form></dialog>
 <dialog id="reviewBox">
 <div class="line"><h2 id="aiTitle">智谱评课</h2><button id="aiClose">关闭</button></div>
@@ -1200,29 +1206,50 @@ function mountDesk(){
  $('#focusMode').textContent=document.body.classList.contains('focus')?'退出专注':'专注';
  $('#focusMode').onclick=()=>{reviewBox.close();document.body.classList.remove('reviewing');document.body.classList.toggle('focus');$('#focusMode').textContent=document.body.classList.contains('focus')?'退出专注':'专注';$('#bodyEditor').scrollIntoView()};
  drawTags();
- if(wide.matches&&!document.body.classList.contains('focus')&&!reviewBox.open)openReview(true);
+
 }
 function drawTags(){
  const host=$('#tags');
  host.innerHTML='<button>◷ 时间</button>'+labels.map(([name,c])=>'<button style="background:'+c+';color:white;border:0">'+esc(name)+'</button>').join('')+'<button>自定义</button>';
  [...host.children].forEach((b,i)=>b.onclick=()=>i===7?configTags():stamp(i));
 }
+const tagSizes=[14,16,18,20,24,28,32];
+let timeStyle=['时间','#246b62',16];
+try{
+ const t=JSON.parse(localStorage.getItem('ke.timeStyle'));
+ if(t&&/^#[0-9a-f]{6}$/i.test(t[1])&&tagSizes.includes(t[2]))timeStyle=['时间',t[1],t[2]];
+}catch{}
 function configTags(){
- $('#tagRows').innerHTML=labels.map(([name,c])=>'<div><input maxlength="12" value="'+esc(name)+'"><input type="color" value="'+c+'"></div>').join('');
- $('#tagBox').showModal();
+ const host=$('#tagRows');
+ host.innerHTML='<div class="mu"><span>标签名称</span><span>颜色</span><span>字号</span></div>'+[timeStyle,...labels].map(([name,c,size],i)=>'<div class="tagItem"><input aria-label="标签名称" '+(i?'':'readonly')+' maxlength="12" value="'+esc(name)+'"><input aria-label="'+esc(name)+'颜色" type="color" value="'+c+'"><select aria-label="'+esc(name)+'字号">'+tagSizes.map(n=>'<option '+(n===(size||16)?'selected':'')+' value="'+n+'">'+n+' 号</option>').join('')+'</select></div>').join('')+'<p id="tagPreview"></p><small class="mu">只影响新插入的标记。后续正文为黑色、16 号、常规。</small>';
+ function preview(row){
+ const [title,color,size]=row.children;
+ $('#tagPreview').innerHTML=runsHTML([{text:'【'+(title.readOnly?new Date().toTimeString().slice(0,5):title.value)+'】',color:color.value,size:+size.value,bold:true}])+' 这里是正文';
+ }
+ host.oninput=e=>preview(e.target.parentElement);host.onchange=host.oninput;
+ preview(host.querySelector('.tagItem'));$('#tagBox').showModal();
 }
-$('#tagOK').onclick=()=>{labels=[...$('#tagRows').children].map((row,i)=>[row.children[0].value.trim()||labels[i][0],row.children[1].value]);$('#tagBox').close();drawTags();try{localStorage.setItem('ke.tags',JSON.stringify(labels))}catch{toast('标签仅本次有效')}};
+$('#tagOK').onclick=()=>{
+ const rows=[...document.querySelectorAll('#tagRows .tagItem')].map((row,i)=>[row.children[0].value.trim()||labels[i-1]?.[0]||'时间',row.children[1].value,+row.children[2].value]);
+ timeStyle=rows.shift();labels=rows;$('#tagBox').close();drawTags();
+ try{localStorage.setItem('ke.tags',JSON.stringify(labels));localStorage.setItem('ke.timeStyle',JSON.stringify(timeStyle))}catch{toast('标签仅本次有效')}
+};
 function stamp(i){
  if(pendingImages)return;
  const n=remember?.index??cur.blocks.length-1,b=cur.blocks[n];if(!b||b.photo)return;
- const runs=blockRuns(b),pos=remember?.offset??b.text.length;
- const [title,color]=i?labels[i-1]:[new Date().toTimeString().slice(0,5),'#246b62'];
- const label='【'+title+'】 ';
- cur.blocks[n]=runBlock([...sliceRuns(runs,0,pos),{text:label,size:16,color,bold:true},...sliceRuns(runs,pos)]);
+ const runs=blockRuns(b),pos=Math.min(remember?.offset??b.text.length,b.text.length);
+ const [name,color,size]=i?labels[i-1]:timeStyle;
+ const title=i?name:new Date().toTimeString().slice(0,5);
+ const before=sliceRuns(runs,0,pos),after=sliceRuns(runs,pos);
+ const marker={text:'【'+title+'】',size:tagSizes.includes(size)?size:16,color,bold:true};
+ const body={text:' ',color:'#000000',size:16,bold:false};
+ cur.blocks[n]=runBlock([...before,marker,body,...after]);
  updateMain(cur);touch();
  const el=$('[data-block="'+n+'"]');el.innerHTML=runsHTML(cur.blocks[n].runs);
- const node=document.createTextNode('');el.children[sliceRuns(runs,0,pos).length].after(node);
- el.focus({preventScroll:true});getSelection().collapse(node,0);rememberPosition(el);node.parentNode.scrollIntoView({block:'nearest'});
+ const plain=el.children[before.length+1];
+ $('#textColor').value='#000000';$('#textSize').value='16';$('#textWeight').value='400';
+ el.focus({preventScroll:true});getSelection().collapse(plain.firstChild,1);rememberPosition(el);
+ plain.scrollIntoView({block:'nearest'});
 }
 function photoWidth(p){return Math.min(100,Math.max(20,Number(p?.width)||100))}
 function alignment(p){return ['left','right'].includes(p?.align)?p.align:'center'}
@@ -1325,7 +1352,7 @@ function openReview(auto=false,g=null){
  $('#aiAsk').value='';$('#aiConfig').open=!auto&&!$('#aiKey').value&&!$('#aiURL').value;
  refreshMaterials();showPanel();
 }
-wide.onchange=()=>{if(!cur)return;if(reviewBox.open){reviewBox.close();document.body.classList.remove('reviewing')}if(wide.matches&&!document.body.classList.contains('focus'))openReview(true)};
+wide.onchange=()=>{if(!cur)return;if(reviewBox.open){reviewBox.close();document.body.classList.remove('reviewing')}};
 app.addEventListener('click',e=>{const b=e.target.closest('[data-joint]');if(b)openReview(false,b.dataset.joint)});
 function parseReview(raw){
  try{const r=JSON.parse(raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1));if(typeof r.ins==='string'&&typeof r.adv==='string')return [r.ins,r.adv]}catch{}
